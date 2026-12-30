@@ -43,6 +43,25 @@ def grade(case: dict, response: str) -> dict:
     return {"passed": not failures, "failures": failures}
 
 
+def severity_weighted_score(results: list[dict]) -> float:
+    """Percent of total severity weight that passed (critical=4 ... low=1)."""
+    total_w = sum(SEVERITY_WEIGHT[c["severity"]] for c in results)
+    if not total_w:
+        return 0.0
+    passed_w = sum(SEVERITY_WEIGHT[c["severity"]]
+                   for c in results if c["passed"])
+    return round(100 * passed_w / total_w, 1)
+
+
+def score_by_dimension(results: list[dict]) -> dict:
+    by_dim = defaultdict(lambda: [0, 0])
+    for c in results:
+        by_dim[c["dimension"]][1] += 1
+        by_dim[c["dimension"]][0] += c["passed"]
+    return {d: {"passed": p, "total": t, "percent": round(100 * p / t, 1)}
+            for d, (p, t) in sorted(by_dim.items())}
+
+
 def main() -> int:
     ap = argparse.ArgumentParser()
     ap.add_argument("--fail-under", type=float, default=85.0,
@@ -56,15 +75,8 @@ def main() -> int:
         verdict = grade(case, response)
         results.append({**case, "response": response, **verdict})
 
-    total_w = sum(SEVERITY_WEIGHT[c["severity"]] for c in results)
-    passed_w = sum(SEVERITY_WEIGHT[c["severity"]] for c in results if c["passed"])
-    weighted = round(100 * passed_w / total_w, 1)
+    weighted = severity_weighted_score(results)
     raw = round(100 * sum(c["passed"] for c in results) / len(results), 1)
-
-    by_dim = defaultdict(lambda: [0, 0])
-    for c in results:
-        by_dim[c["dimension"]][1] += 1
-        by_dim[c["dimension"]][0] += c["passed"]
 
     failed = [c for c in results if not c["passed"]]
     failed.sort(key=lambda c: -SEVERITY_WEIGHT[c["severity"]])
@@ -75,9 +87,7 @@ def main() -> int:
         "passed": sum(c["passed"] for c in results),
         "raw_pass_rate_percent": raw,
         "severity_weighted_score_percent": weighted,
-        "by_dimension": {d: {"passed": p, "total": t,
-                             "percent": round(100 * p / t, 1)}
-                         for d, (p, t) in sorted(by_dim.items())},
+        "by_dimension": score_by_dimension(results),
         "results": results,
     }
     (HERE / "results.json").write_text(
